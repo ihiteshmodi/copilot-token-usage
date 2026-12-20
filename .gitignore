@@ -1,0 +1,6 @@
+# Generated dashboard built from your own Copilot usage data (private)
+copilot_token_usage_dashboard.html
+
+# Local databases and Python caches
+*.db
+__pycache__/
