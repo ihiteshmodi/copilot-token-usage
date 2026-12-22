@@ -32,15 +32,22 @@ Requirements: Python 3 (standard library only, nothing to install) and a Copilot
 python3 build_dashboard.py
 ```
 
-This writes `copilot_token_usage_dashboard.html` next to the script. Open that file in your browser. Run the script again whenever you want fresher numbers. The file is a snapshot of your data at the time it was built.
+Each run does two things:
+
+1. **Syncs an archive.** New usage rows are copied from Copilot's session store into a local archive at `~/.copilot-usage-archive/usage-archive.db`. Rows already in the archive are updated if they changed.
+2. **Builds the dashboard from the archive.** It writes `copilot_token_usage_dashboard.html` next to the script. Open that file in your browser.
+
+Copilot's store may delete old rows. The archive keeps them, so the dashboard shows history even after the store has pruned it. The archive is never shrunk by the script. If the store is missing, the script builds from the existing archive and prints a warning.
+
+Run the script again whenever you want fresher numbers. The HTML file is a snapshot of the archive at the time it was built.
 
 Options:
 
 ```bash
-python3 build_dashboard.py --db /path/to/session-store.db --out my-dashboard.html
+python3 build_dashboard.py --db /path/to/session-store.db --archive /path/to/archive.db --out my-dashboard.html
 ```
 
-Your generated HTML is git-ignored, so it won't be committed by accident.
+Your generated HTML and archive are git-ignored, so they won't be committed by accident.
 
 ## What's in the dashboard
 
@@ -60,7 +67,8 @@ Your generated HTML is git-ignored, so it won't be committed by accident.
 
 ## Privacy
 
-- The script reads the database in read-only mode.
+- The script reads the Copilot store in read-only mode.
+- The archive holds the same fields as the store (usage counts, models, timestamps, session IDs, workspace paths). It does not hold prompt text or session summaries.
 - Prompt text and session summaries are not included in the output.
 - The output does include workspace folder paths, session IDs, models, and timestamps. Don't publish your generated HTML.
 
@@ -70,8 +78,10 @@ To try the dashboard with made-up data:
 
 ```bash
 python3 make_sample_db.py --out sample-session-store.db
-python3 build_dashboard.py --db sample-session-store.db --out sample.html
+python3 build_dashboard.py --db sample-session-store.db --archive sample-archive.db --out sample.html
 ```
+
+Pass `--archive` so the sample data doesn't mix into your real archive.
 
 ## Limitations
 

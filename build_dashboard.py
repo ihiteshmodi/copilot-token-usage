@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Build a static, interactive HTML dashboard of Copilot CLI token usage and AI credits.
 
-Reads ~/.copilot/session-store.db (read-only) and writes a single self-contained
-HTML file next to this script. Prompt text and session summaries are deliberately
-NOT included; only counts, token totals, model names and workspace paths.
+Each run first copies usage rows from Copilot's session store (~/.copilot/session-store.db,
+read-only) into a local archive database, then builds the HTML from that archive. Rows
+the archive already has are updated in place, and rows Copilot later deletes stay in the
+archive, so history survives any cleanup Copilot does.
+
+The HTML is a single self-contained file written next to this script. Prompt text and
+session summaries are deliberately NOT stored or included; only counts, token totals,
+model names and workspace paths.
 
 Usage:
-    python3 build_dashboard.py [--db PATH] [--out PATH]
+    python3 build_dashboard.py [--db PATH] [--archive PATH] [--out PATH]
 """
 import argparse
 import json
@@ -15,7 +20,45 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_DB = Path.home() / ".copilot" / "session-store.db"
+DEFAULT_ARCHIVE = Path.home() / ".copilot-usage-archive" / "usage-archive.db"
 DEFAULT_OUT = Path(__file__).resolve().parent / "copilot_token_usage_dashboard.html"
+
+# Same table names as Copilot's store so USAGE_SQL works on either one.
+ARCHIVE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    cwd TEXT,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS assistant_usage_events (
+    event_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    model TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    reasoning_tokens INTEGER,
+    total_nano_aiu INTEGER,
+    duration_ms INTEGER,
+    initiator TEXT,
+    created_at TEXT,
+    first_archived_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_archive_usage_created ON assistant_usage_events(created_at);
+"""
+
+USAGE_COLUMNS = ("event_id", "session_id", "model", "input_tokens", "output_tokens",
+                 "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
+                 "total_nano_aiu", "duration_ms", "initiator", "created_at")
+
+USAGE_UPSERT_SQL = (
+    f"INSERT INTO assistant_usage_events ({', '.join(USAGE_COLUMNS)}) "
+    f"SELECT {', '.join(USAGE_COLUMNS)} FROM src.assistant_usage_events WHERE event_id IS NOT NULL "
+    f"ON CONFLICT(event_id) DO UPDATE SET "
+    + ", ".join(f"{c} = excluded.{c}" for c in USAGE_COLUMNS if c != "event_id")
+)
 
 USAGE_SQL = """
 SELECT u.session_id, u.model, u.input_tokens, u.output_tokens,
@@ -28,8 +71,30 @@ ORDER BY u.created_at
 """
 
 
-def load_rows(db_path):
-    uri = f"file:{db_path}?mode=ro"
+def sync_archive(store_path, archive_path):
+    """Copy new and changed rows from Copilot's store into the archive. Never deletes archive rows."""
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(f"{archive_path.as_uri()}", uri=True)
+    try:
+        con.executescript(ARCHIVE_SCHEMA)
+        before = con.execute("SELECT COUNT(*) FROM assistant_usage_events").fetchone()[0]
+        con.execute("ATTACH DATABASE ? AS src", (f"{store_path.as_uri()}?mode=ro",))
+        con.execute(
+            "INSERT INTO sessions (id, cwd, created_at, updated_at) "
+            "SELECT id, cwd, created_at, updated_at FROM src.sessions WHERE 1 "
+            "ON CONFLICT(id) DO UPDATE SET cwd = excluded.cwd, updated_at = excluded.updated_at"
+        )
+        con.execute(USAGE_UPSERT_SQL)
+        con.commit()
+        after = con.execute("SELECT COUNT(*) FROM assistant_usage_events").fetchone()[0]
+        con.execute("DETACH DATABASE src")
+        return after - before, after
+    finally:
+        con.close()
+
+
+def load_rows(archive_path):
+    uri = f"{archive_path.as_uri()}?mode=ro"
     con = sqlite3.connect(uri, uri=True)
     con.row_factory = sqlite3.Row
     try:
@@ -263,7 +328,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   </details>
 </main>
 <footer>
-  Source: ~/.copilot/session-store.db (assistant_usage_events), read-only snapshot made by build_dashboard.py.
+  Source: local archive of Copilot's usage store (assistant_usage_events), synced by build_dashboard.py. Rows Copilot deletes later stay in the archive.
   Prompt text and session summaries are not included. Filtering and sorting run in your browser; nothing is sent anywhere.
   <br>Credits = total nano AI units ÷ 1e9 (same conversion as the Copilot Usage extension); est. $ = credits × $0.01.
 </footer>
@@ -651,11 +716,23 @@ init();
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="Copilot store to sync from (read-only)")
+    parser.add_argument("--archive", type=Path, default=DEFAULT_ARCHIVE, help="local archive database")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args()
+    args.db = args.db.expanduser().resolve()
+    args.archive = args.archive.expanduser().resolve()
+    args.out = args.out.expanduser()
 
-    raw = load_rows(args.db)
+    if args.db.exists():
+        added, total = sync_archive(args.db, args.archive)
+        print(f"Synced from {args.db}: {added} new requests, {total} in archive")
+    elif args.archive.exists():
+        print(f"Warning: store not found at {args.db}; building from existing archive only")
+    else:
+        raise SystemExit(f"No Copilot store at {args.db} and no archive at {args.archive}")
+
+    raw = load_rows(args.archive)
     payload = build_payload(raw)
     data_json = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
     args.out.write_text(HTML_TEMPLATE.replace("__DATA__", data_json), encoding="utf-8")

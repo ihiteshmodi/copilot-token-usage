@@ -10,6 +10,7 @@ Usage:
 import argparse
 import random
 import sqlite3
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -26,6 +27,7 @@ SCHEMA = """
 CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE assistant_usage_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT UNIQUE,
     session_id TEXT, model TEXT,
     input_tokens INTEGER, output_tokens INTEGER,
     cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER,
@@ -63,10 +65,10 @@ def main():
             cache = int(inp * rng.uniform(0.6, 0.95))
             aiu = int(inp * rng.uniform(0.6, 1.2) * 4e4)  # nano AIU (1e9 per credit), roughly 2-6 credits per call
             con.execute(
-                "INSERT INTO assistant_usage_events (session_id, model, input_tokens, output_tokens, "
+                "INSERT INTO assistant_usage_events (event_id, session_id, model, input_tokens, output_tokens, "
                 "cache_read_tokens, cache_write_tokens, reasoning_tokens, total_nano_aiu, duration_ms, "
-                "initiator, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (sid, model, inp, out_tok, cache, rng.randint(0, 2_000), rng.randint(0, 500), aiu,
+                "initiator, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (str(uuid.uuid4()), sid, model, inp, out_tok, cache, rng.randint(0, 2_000), rng.randint(0, 500), aiu,
                  rng.randint(1_000, 30_000), rng.choice(["user", "agent", "agent"]),
                  t.isoformat().replace("+00:00", "Z")),
             )
