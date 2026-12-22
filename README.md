@@ -34,7 +34,7 @@ python3 build_dashboard.py
 
 Each run does two things:
 
-1. **Syncs an archive.** New usage rows are copied from Copilot's session store into a local archive at `~/.copilot-usage-archive/usage-archive.db`. Rows already in the archive are updated if they changed.
+1. **Syncs an archive.** New usage rows are copied from Copilot's session store into a local archive, `usage-archive.db`, next to the script. Rows already in the archive are updated if they changed.
 2. **Builds the dashboard from the archive.** It writes `copilot_token_usage_dashboard.html` next to the script. Open that file in your browser.
 
 Copilot's store may delete old rows. The archive keeps them, so the dashboard shows history even after the store has pruned it. The archive is never shrunk by the script. If the store is missing, the script builds from the existing archive and prints a warning.

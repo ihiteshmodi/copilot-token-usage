@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_DB = Path.home() / ".copilot" / "session-store.db"
-DEFAULT_ARCHIVE = Path.home() / ".copilot-usage-archive" / "usage-archive.db"
+DEFAULT_ARCHIVE = Path(__file__).resolve().parent / "usage-archive.db"
 DEFAULT_OUT = Path(__file__).resolve().parent / "copilot_token_usage_dashboard.html"
 
 # Same table names as Copilot's store so USAGE_SQL works on either one.
